@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laboratorium Biologiae — Da Vinci</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d0900;overflow:hidden;font-family:'Georgia',serif;color:#c8a84a}
+
+/* Canvas sits behind everything */
+#canvas3d{position:fixed;inset:0;display:block;width:100%;height:100%;z-index:1;cursor:grab}
+#canvas3d.dragging{cursor:grabbing}
+
+/* All UI sits on top, pointer-events:none by default */
+#ui-layer{position:fixed;inset:0;z-index:10;pointer-events:none}
+
+/* Elements that need clicks get pointer-events:all explicitly */
+.clickable{pointer-events:all}
+
+/* ── TOP BAR ── */
+#topbar{
+  position:absolute;top:0;left:0;right:0;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;
+  background:linear-gradient(to bottom,rgba(10,6,0,.9) 60%,transparent);
+  pointer-events:none;
+}
+#lab-title{font-size:13px;letter-spacing:3px;color:#d4a94a;text-shadow:0 0 12px rgba(212,169,74,.4)}
+#lab-title small{display:block;font-size:9px;letter-spacing:4px;color:#7a5c10;margin-bottom:2px}
+
+#compass-wrap{
+  width:60px;height:60px;border-radius:50%;
+  border:1px solid #6a4e10;background:rgba(10,6,0,.85);
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 0 14px rgba(180,130,20,.2);
+  pointer-events:none;flex-shrink:0;
+}
+#compass-wrap svg{width:44px;height:44px}
+
+#panel-toggle{
+  pointer-events:all;cursor:pointer;
+  background:rgba(10,6,0,.88);border:1px solid #7a5c10;
+  color:#d4a94a;padding:8px 18px;font-family:Georgia,serif;
+  font-size:12px;letter-spacing:2px;border-radius:2px;
+  transition:background .2s,border-color .2s;
+  box-shadow:0 0 10px rgba(180,130,20,.2);
+}
+#panel-toggle:hover{background:rgba(100,75,10,.4);border-color:#d4a94a}
+
+/* ── BOTTOM HINTS ── */
+#hints{
+  position:absolute;bottom:16px;left:16px;
+  background:rgba(8,5,0,.82);border:1px solid #4a3808;
+  padding:10px 14px;font-size:11px;line-height:2;color:#9a7a30;
+  border-radius:2px;pointer-events:none;
+}
+#hints b{color:#c8a84a;font-weight:normal;letter-spacing:1px}
+
+/* ── INFO TOAST ── */
+#toast{
+  position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+  background:rgba(10,6,0,.92);border:1px solid #8b6914;
+  color:#d4a94a;padding:9px 22px;font-size:13px;letter-spacing:1px;
+  border-radius:2px;white-space:nowrap;
+  opacity:0;transition:opacity .35s;pointer-events:none;
+}
+#toast.show{opacity:1}
+
+/* ── CROSSHAIR ── */
+#xhair{
+  position:absolute;top:50%;left:50%;
+  transform:translate(-50%,-50%);
+  width:16px;height:16px;pointer-events:none;
+  opacity:.5;
+}
+#xhair::before,#xhair::after{
+  content:'';position:absolute;background:#c8a84a;
+}
+#xhair::before{width:1px;height:100%;left:50%;top:0}
+#xhair::after{height:1px;width:100%;top:50%;left:0}
+
+/* ── SIDE PANEL ── */
+#side-panel{
+  position:absolute;top:0;right:0;bottom:0;width:320px;
+  background:rgba(8,4,0,.97);border-left:1px solid #6a4e10;
+  transform:translateX(100%);transition:transform .35s cubic-bezier(.4,0,.2,1);
+  overflow-y:auto;padding:20px 18px;
+  pointer-events:all; /* panel itself catches all events */
+  scrollbar-width:thin;scrollbar-color:#4a3008 transparent;
+}
+#side-panel.open{transform:translateX(0)}
+#side-panel::-webkit-scrollbar{width:4px}
+#side-panel::-webkit-scrollbar-thumb{background:#4a3008;border-radius:2px}
+
+#side-panel h2{font-size:14px;letter-spacing:3px;color:#d4a94a;
+  border-bottom:1px solid #4a3008;padding-bottom:10px;margin-bottom:4px}
+#side-panel .sub{font-size:11px;color:#6a4e10;letter-spacing:1px;margin-bottom:16px;line-height:1.7}
+
+.section{margin-bottom:22px}
+.section-label{font-size:10px;letter-spacing:3px;color:#7a5c10;margin-bottom:10px;display:block}
+
+/* Drop zone */
+#dropzone{
+  border:1.5px dashed #5a4010;border-radius:3px;padding:24px 12px;
+  text-align:center;cursor:pointer;
+  background:rgba(100,75,10,.05);transition:border-color .2s,background .2s;
+}
+#dropzone:hover,#dropzone.over{border-color:#d4a94a;background:rgba(100,75,10,.15)}
+#dropzone .icon{font-size:28px;margin-bottom:6px;display:block;color:#6a4e10}
+#dropzone .dz-text{font-size:11px;color:#7a5c10;line-height:1.8}
+#fileinput{display:none}
+
+/* Thumbs */
+#thumbs{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:10px}
+.thumb{
+  position:relative;border:1px solid #4a3008;border-radius:2px;
+  overflow:hidden;cursor:pointer;transition:border-color .2s;
+}
+.thumb:hover,.thumb.sel{border-color:#d4a94a}
+.thumb img{width:100%;height:65px;object-fit:cover;display:block;filter:sepia(.35) saturate(.8)}
+.thumb-name{
+  position:absolute;bottom:0;left:0;right:0;
+  background:rgba(6,3,0,.85);font-size:9px;color:#c8a84a;
+  padding:2px 5px;letter-spacing:.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.thumb-del{
+  position:absolute;top:2px;right:2px;
+  background:rgba(6,3,0,.85);border:none;color:#7a5c10;
+  width:16px;height:16px;border-radius:50%;cursor:pointer;
+  font-size:10px;line-height:16px;text-align:center;padding:0;
+}
+.thumb-del:hover{color:#d4a94a}
+
+/* Place buttons */
+.place-btn{
+  display:block;width:100%;margin-bottom:6px;padding:9px 10px;
+  background:transparent;border:1px solid #5a4010;
+  color:#b08030;font-family:Georgia,serif;font-size:11px;letter-spacing:1px;
+  cursor:pointer;border-radius:2px;text-align:left;
+  transition:background .2s,border-color .2s,color .2s;
+}
+.place-btn:hover{background:rgba(100,75,10,.2);border-color:#9a7030;color:#d4a94a}
+.place-btn.active{border-color:#d4a94a;color:#d4a94a;background:rgba(100,75,10,.18)}
+.place-btn.done{border-color:#3a6a10;color:#6aba30}
+
+/* Filters */
+.slider-row{margin-bottom:10px}
+.slider-row label{font-size:10px;color:#7a5c10;display:block;margin-bottom:4px;letter-spacing:1px}
+.slider-row input[type=range]{width:100%;accent-color:#c8a84a}
+
+/* Notes */
+#notes{
+  width:100%;min-height:80px;background:rgba(100,75,10,.06);
+  border:1px solid #4a3008;color:#c8a84a;font-family:Georgia,serif;
+  font-size:11px;padding:9px;resize:vertical;border-radius:2px;
+  outline:none;line-height:1.8;
+}
+#notes:focus{border-color:#7a5c10}
+
+/* ── LOADER ── */
+#loader{
+  position:fixed;inset:0;background:#080500;z-index:100;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  transition:opacity .8s;
+}
+#loader h1{font-size:20px;letter-spacing:6px;color:#d4a94a;margin-bottom:8px}
+#loader p{font-size:10px;letter-spacing:4px;color:#6a4e10;margin-bottom:28px}
+#bar{width:220px;height:2px;background:#1e1200;border-radius:1px;overflow:hidden}
+#fill{height:100%;background:#c8a84a;width:0;transition:width .3s}
+
+/* Prevent text selection on 3D canvas drag */
+#canvas3d{user-select:none;-webkit-user-select:none}
+</style>
+</head>
+<body>
+
+<canvas id="canvas3d"></canvas>
+
+<div id="ui-layer">
+  <!-- Top bar -->
+  <div id="topbar">
+    <div id="lab-title">
+      <small>LABORATORIUM BIOLOGIAE</small>
+      ห้องปฏิบัติการดาวินซี
+    </div>
+    <div id="compass-wrap">
+      <svg viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="22" cy="22" r="20" stroke="#4a3808" stroke-width="1" fill="none"/>
+        <text x="22" y="5" text-anchor="middle" font-size="5" fill="#c8a84a" font-family="Georgia">N</text>
+        <g id="needle">
+          <polygon points="22,4 24.5,22 22,26 19.5,22" fill="#d4a94a"/>
+          <polygon points="22,40 24.5,22 22,18 19.5,22" fill="#4a3808"/>
+        </g>
+      </svg>
+    </div>
+    <button id="panel-toggle" class="clickable" onclick="togglePanel()">✦ PANEL</button>
+  </div>
+
+  <!-- Crosshair -->
+  <div id="xhair"></div>
+
+  <!-- Toast -->
+  <div id="toast"></div>
+
+  <!-- Hints -->
+  <div id="hints">
+    <b>WASD / ↑↓←→</b> เดิน<br>
+    <b>Mouse drag</b> มองรอบ<br>
+    <b>ESC</b> ปิด Panel · <b>R</b> รีเซ็ต
+  </div>
+
+  <!-- Side Panel -->
+  <div id="side-panel">
+    <h2>✦ PANEL ควบคุม</h2>
+    <p class="sub">อัปโหลดรูปภาพ · เลือก · กดปุ่มวางบนกระดาน</p>
+
+    <div class="section">
+      <span class="section-label">— อัปโหลดรูปภาพ —</span>
+      <div id="dropzone"
+        onclick="document.getElementById('fileinput').click()"
+        ondragover="event.preventDefault();this.classList.add('over')"
+        ondragleave="this.classList.remove('over')"
+        ondrop="onDrop(event)">
+        <span class="icon">⬆</span>
+        <span class="dz-text">คลิกหรือลากรูปภาพมาวาง<br>JPG · PNG · GIF · WEBP</span>
+      </div>
+      <input type="file" id="fileinput" accept="image/*" multiple onchange="onFiles(this.files)">
+      <div id="thumbs"></div>
+    </div>
+
+    <div class="section">
+      <span class="section-label">— วางภาพบนกระดาน —</span>
+      <button class="place-btn" id="pb1" onclick="place(0)">📌 กระดานที่ 1 — โครงสร้างเซลล์</button>
+      <button class="place-btn" id="pb2" onclick="place(1)">📌 กระดานที่ 2 — สารพันธุกรรม DNA</button>
+      <button class="place-btn" id="pb3" onclick="place(2)">📌 กระดานที่ 3 — การแบ่งเซลล์</button>
+      <button class="place-btn" id="pb4" onclick="place(3)">📌 กระดาน DNA ผนังข้าง</button>
+    </div>
+
+    <div class="section">
+      <span class="section-label">— ตัวกรองภาพ —</span>
+      <div class="slider-row">
+        <label>Sepia (ความเหลืองโบราณ)</label>
+        <input type="range" min="0" max="100" value="35" id="sl-sepia" oninput="S.sepia=this.value/100">
+      </div>
+      <div class="slider-row">
+        <label>ความสว่าง</label>
+        <input type="range" min="40" max="150" value="85" id="sl-bright" oninput="S.bright=this.value/100">
+      </div>
+    </div>
+
+    <div class="section">
+      <span class="section-label">— บันทึกการทดลอง —</span>
+      <textarea id="notes" placeholder="บันทึกข้อสังเกต...&#10;เช่น ภาพเซลล์พืช → ใช้บทที่ 3"></textarea>
+    </div>
+  </div>
+</div>
+
+<!-- LOADER -->
+<div id="loader">
+  <h1>✦ LABORATORIUM ✦</h1>
+  <p>กำลังสร้างห้องปฏิบัติการ…</p>
+  <div id="bar"><div id="fill"></div></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ════════════════════════════════════════════════════════
+//  GLOBAL STATE
+// ════════════════════════════════════════════════════════
+const S = {
+  yaw:0, pitch:0,
+  keys:{},
+  dragging:false, dragMoved:false,
+  mx:0, my:0,        // last mouse pos
+  panelOpen:false,
+  images:[],          // {url,name,id}
+  selImg:null,        // selected image object
+  sepia:.35, bright:.85,
+  boards:[],          // Three.Mesh references
+  boardTex:[],        // CanvasTexture references
+  toastTimer:null,
+};
+
+// ════════════════════════════════════════════════════════
+//  THREE SETUP
+// ════════════════════════════════════════════════════════
+const cv = document.getElementById('canvas3d');
+const renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x0d0900);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x110b03, 0.06);
+
+const cam = new THREE.PerspectiveCamera(68, innerWidth/innerHeight, 0.05, 60);
+cam.position.set(0,1.65,3.5);
+
+// ════════════════════════════════════════════════════════
+//  CANVAS TEXTURE FACTORY
+// ════════════════════════════════════════════════════════
+function mkTex(fn, w=512, h=512){
+  const c = document.createElement('canvas');
+  c.width=w; c.height=h;
+  fn(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}
+
+// ── Noise helper ──
+function noise(ctx,w,h,alpha=.06){
+  const id=ctx.createImageData(w,h);
+  for(let i=0;i<id.data.length;i+=4){
+    const v=Math.random()*255|0;
+    id.data[i]=id.data[i+1]=id.data[i+2]=v;
+    id.data[i+3]=Math.random()*alpha*255|0;
+  }
+  ctx.putImageData(id,0,0);
+}
+
+// ── Parchment ──
+function parchment(ctx,w,h){
+  const g=ctx.createLinearGradient(0,0,w,h);
+  g.addColorStop(0,'#c8a55e');g.addColorStop(.5,'#b8903a');g.addColorStop(1,'#a87828');
+  ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+  noise(ctx,w,h,.07);
+  ctx.strokeStyle='rgba(80,45,5,.15)';
+  for(let i=0;i<30;i++){
+    ctx.beginPath();ctx.moveTo(Math.random()*w,0);
+    ctx.lineTo(Math.random()*w,h);ctx.lineWidth=.5;ctx.stroke();
+  }
+}
+
+// ── Stone floor ──
+function stoneFloor(ctx,w,h){
+  ctx.fillStyle='#1e1608';ctx.fillRect(0,0,w,h);
+  const tw=128,th=96;
+  for(let row=0;row<h/th+1;row++)for(let col=0;col<w/tw+1;col++){
+    const v=.75+Math.random()*.5;
+    const r=Math.round(38*v),g=Math.round(28*v),b=Math.round(10*v);
+    ctx.fillStyle=`rgb(${r},${g},${b})`;
+    ctx.fillRect(col*tw+2,row*th+2,tw-3,th-3);
+    ctx.strokeStyle='rgba(5,3,0,.9)';ctx.lineWidth=2;
+    ctx.strokeRect(col*tw,row*th,tw,th);
+    noise(ctx,w,h,.02);
+  }
+}
+
+// ── Stone wall ──
+function stoneWall(ctx,w,h){
+  ctx.fillStyle='#2a1e0a';ctx.fillRect(0,0,w,h);
+  const bw=110,bh=55;
+  for(let row=0;row<h/bh+1;row++){
+    const off=row%2?bw/2:0;
+    for(let col=-1;col<w/bw+2;col++){
+      const v=.7+Math.random()*.6;
+      ctx.fillStyle=`rgb(${Math.round(52*v)},${Math.round(36*v)},${Math.round(12*v)})`;
+      ctx.fillRect(col*bw+off+2,row*bh+2,bw-3,bh-3);
+      ctx.strokeStyle='rgba(5,3,0,.85)';ctx.lineWidth=1.5;
+      ctx.strokeRect(col*bw+off,row*bh,bw,bh);
+    }
+  }
+  noise(ctx,w,h,.04);
+}
+
+// ── Ceiling ──
+function ceilingTex(ctx,w,h){
+  ctx.fillStyle='#140e04';ctx.fillRect(0,0,w,h);
+  for(let i=0;i<120;i++){
+    ctx.fillStyle=`rgba(55,38,12,${Math.random()*.35})`;
+    ctx.beginPath();ctx.arc(Math.random()*w,Math.random()*h,Math.random()*22+4,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+// ── Dark wood ──
+function darkWood(ctx,w,h){
+  ctx.fillStyle='#1e0e00';ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle='rgba(50,25,0,.4)';
+  for(let y=0;y<h;y+=2+Math.random()*5){
+    ctx.lineWidth=.5+Math.random();
+    ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y+Math.random()*4-2);ctx.stroke();
+  }
+}
+
+// ── Table top (medium wood) ──
+function tableWood(ctx,w,h){
+  ctx.fillStyle='#3c2000';ctx.fillRect(0,0,w,h);
+  for(let y=0;y<h;y+=1.5+Math.random()*3){
+    ctx.strokeStyle=`rgba(80,40,5,${.1+Math.random()*.25})`;
+    ctx.lineWidth=.5+Math.random();
+    ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y+Math.random()*3-1.5);ctx.stroke();
+  }
+  noise(ctx,w,h,.03);
+}
+
+// ── Chalkboard ──
+function chalkboard(ctx,w,h,title=''){
+  ctx.fillStyle='#192418';ctx.fillRect(0,0,w,h);
+  // Frame
+  ctx.fillStyle='#3a2200';
+  ctx.fillRect(0,0,w,14);ctx.fillRect(0,h-14,w,14);
+  ctx.fillRect(0,0,14,h);ctx.fillRect(w-14,0,14,h);
+  // Cell sketch
+  ctx.strokeStyle='rgba(195,215,180,.3)';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.ellipse(w*.32,h*.42,78,54,.15,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.ellipse(w*.32,h*.42,28,18,.15,0,Math.PI*2);ctx.stroke();
+  for(let i=0;i<6;i++){
+    ctx.beginPath();ctx.ellipse(w*.32+Math.cos(i)*55,h*.42+Math.sin(i)*35,6,4,Math.random(),0,Math.PI*2);ctx.stroke();
+  }
+  // DNA helix right side
+  ctx.strokeStyle='rgba(195,215,180,.25)';ctx.lineWidth=1;
+  const cx=w*.72,ys=h*.12,ye=h*.88;
+  for(let s=0;s<2;s++){
+    ctx.beginPath();
+    for(let i=0;i<=40;i++){
+      const t=i/40,y=ys+t*(ye-ys);
+      const x=cx+Math.sin(t*Math.PI*5+(s?Math.PI:0))*22;
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  for(let i=0;i<=20;i+=2){
+    const t=i/20,y=ys+t*(ye-ys);
+    ctx.beginPath();ctx.moveTo(cx+Math.sin(t*Math.PI*5)*22,y);ctx.lineTo(cx-Math.sin(t*Math.PI*5)*22,y);ctx.stroke();
+  }
+  // Title
+  if(title){
+    ctx.fillStyle='rgba(200,215,185,.65)';ctx.font='italic 18px Georgia';
+    ctx.textAlign='center';ctx.fillText(title,w/2,h-24);
+  }
+}
+
+// ── Image board (parchment + placeholder) ──
+function imgBoard(ctx,w,h,idx){
+  parchment(ctx,w,h);
+  ctx.strokeStyle='#6a4a12';ctx.lineWidth=4;ctx.strokeRect(8,8,w-16,h-16);
+  ctx.strokeStyle='#8a6420';ctx.lineWidth=1;ctx.strokeRect(14,14,w-28,h-28);
+  const titles=['โครงสร้างเซลล์','สารพันธุกรรม DNA','การแบ่งเซลล์','DNA Helix'];
+  ctx.fillStyle='#3a2000';ctx.font='italic bold 16px Georgia';ctx.textAlign='center';
+  ctx.fillText(titles[idx]||`กระดาน ${idx+1}`,w/2,32);
+  // placeholder grid
+  ctx.strokeStyle='rgba(100,70,20,.25)';ctx.lineWidth=.8;
+  for(let y=55;y<h-20;y+=36){ctx.beginPath();ctx.moveTo(22,y);ctx.lineTo(w-22,y);ctx.stroke();}
+  ctx.fillStyle='rgba(100,70,20,.18)';ctx.font='12px Georgia';ctx.textAlign='center';
+  ctx.fillText('[ วางภาพที่นี่ ]',w/2,h/2+30);
+}
+
+// ── Book spine ──
+const bookCols=['#7a1515','#152a7a','#1a5a20','#7a5a12','#3a126a','#6a2a08'];
+function bookSpine(ctx,w,h,ci){
+  ctx.fillStyle=bookCols[ci%bookCols.length];ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='rgba(0,0,0,.3)';ctx.fillRect(0,0,7,h);
+  ctx.strokeStyle='rgba(220,180,100,.35)';ctx.lineWidth=.8;ctx.strokeRect(4,8,w-8,h-16);
+  const labs=['Biologia','De Humano','Natura','Historia','Cellulae','Botanica','Anatomia'];
+  ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-Math.PI/2);
+  ctx.fillStyle='rgba(220,180,100,.6)';ctx.font='bold 11px Georgia';ctx.textAlign='center';
+  ctx.fillText(labs[ci%labs.length],0,4);ctx.restore();
+}
+
+// ── Candle ──
+function candleTex(ctx,w,h){
+  ctx.fillStyle='#e8dcc4';ctx.fillRect(w*.3,0,w*.4,h*.85);
+  const fg=ctx.createRadialGradient(w/2,h*.08,1,w/2,h*.1,12);
+  fg.addColorStop(0,'#fffce0');fg.addColorStop(.5,'#ffcc44');fg.addColorStop(1,'rgba(255,60,0,0)');
+  ctx.fillStyle=fg;ctx.beginPath();ctx.ellipse(w/2,h*.1,9,14,0,0,Math.PI*2);ctx.fill();
+}
+
+// ── Scroll ──
+function scrollTex(ctx,w,h){
+  parchment(ctx,w,h);
+  ctx.fillStyle='rgba(50,28,4,.82)';ctx.font='italic 11px Georgia';ctx.textAlign='left';
+  ['De Structura','Corporis Humani','','Cellula — unitas','vitae omnium','','Nucleus: centrum','Membrana: finis','','Mitochondria','Ribosome','Chloroplast','','Leonardo · MDXIX'].forEach((l,i)=>ctx.fillText(l,16,26+i*15));
+}
+
+// ════════════════════════════════════════════════════════
+//  ROOM GEOMETRY
+// ════════════════════════════════════════════════════════
+const RW=13,RH=5.5,RD=15;
+
+function buildRoom(){
+  const floorM=new THREE.MeshLambertMaterial({map:mkTex(stoneFloor,1024,1024)});
+  const ceilM =new THREE.MeshLambertMaterial({map:mkTex(ceilingTex)});
+  const wallM =new THREE.MeshLambertMaterial({map:mkTex(stoneWall,1024,512),side:THREE.BackSide});
+
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(RW,RD,4,4),floorM);
+  floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+
+  const ceil=new THREE.Mesh(new THREE.PlaneGeometry(RW,RD),ceilM);
+  ceil.rotation.x=Math.PI/2;ceil.position.y=RH;scene.add(ceil);
+
+  const box=new THREE.Mesh(new THREE.BoxGeometry(RW,RH,RD),wallM);
+  box.position.y=RH/2;scene.add(box);
+
+  // Ceiling beams
+  const beamM=new THREE.MeshLambertMaterial({map:mkTex(darkWood,256,64)});
+  [-4,-1.5,1.5,4].forEach(x=>{
+    const b=new THREE.Mesh(new THREE.BoxGeometry(.28,.35,RD),beamM);
+    b.position.set(x,RH-.18,0);b.castShadow=true;scene.add(b);
+  });
+}
+
+// ════════════════════════════════════════════════════════
+//  FURNITURE
+// ════════════════════════════════════════════════════════
+function buildFurniture(){
+  const topM=new THREE.MeshLambertMaterial({map:mkTex(tableWood,512,256)});
+  const legM=new THREE.MeshLambertMaterial({color:0x2a1200});
+
+  function table(x,z,ry=0){
+    const g=new THREE.Group();
+    const top=new THREE.Mesh(new THREE.BoxGeometry(2.6,.08,1.1),topM);
+    top.position.y=.86;top.castShadow=true;top.receiveShadow=true;g.add(top);
+    [[1.1,-.5],[-1.1,-.5],[1.1,.5],[-1.1,.5]].forEach(([lx,lz])=>{
+      const leg=new THREE.Mesh(new THREE.BoxGeometry(.08,.86,.08),legM);
+      leg.position.set(lx,.43,lz);leg.castShadow=true;g.add(leg);
+    });
+    g.position.set(x,0,z);if(ry)g.rotation.y=ry;
+    scene.add(g);
+  }
+  table(-2.5,-2);table(2.5,-2);table(-2.5,2);table(2.5,2);table(0,-5.5);
+
+  // Bookshelves
+  const frmM=new THREE.MeshLambertMaterial({color:0x1e0e00});
+  function shelf(x,z,ry){
+    const g=new THREE.Group();
+    const back=new THREE.Mesh(new THREE.BoxGeometry(.15,3.5,1.75),frmM);back.position.y=1.75;g.add(back);
+    [.35,1.05,1.75,2.45].forEach(sy=>{
+      const sh=new THREE.Mesh(new THREE.BoxGeometry(.2,.05,1.75),frmM);sh.position.y=sy;g.add(sh);
+      let bx=-.82;
+      while(bx<.82){
+        const bw=.05+Math.random()*.07;
+        const bh=.18+Math.random()*.24;
+        const ci=Math.floor(Math.random()*bookCols.length);
+        const bM=new THREE.MeshLambertMaterial({map:mkTex((c,w,h)=>bookSpine(c,w,h,ci),32,64)});
+        const bk=new THREE.Mesh(new THREE.BoxGeometry(bw,bh,.17),bM);
+        bk.position.set(bx+bw/2,sy+bh/2+.025,0);bk.rotation.y=(Math.random()-.5)*.1;g.add(bk);
+        bx+=bw+.004;
+      }
+    });
+    g.position.set(x,0,z);g.rotation.y=ry;scene.add(g);
+  }
+  [-3,0,3].forEach(z=>{shelf(-6.4,z, Math.PI/2);shelf(6.4,z,-Math.PI/2);});
+
+  // Candles
+  const candM=new THREE.MeshLambertMaterial({map:mkTex(candleTex,64,128)});
+  const flames=[];
+  [[-1.8,.87,-2],[1.8,.87,-2],[-1.8,.87,2],[1.8,.87,2],[-.8,.87,-5.5],[.8,.87,-5.5]].forEach(([x,y,z])=>{
+    const body=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.32,8),candM);
+    body.position.set(x,y+.16,z);scene.add(body);
+    const fl=new THREE.PointLight(0xffaa22,.9,4);fl.position.set(x,y+.42,z);
+    scene.add(fl);flames.push(fl);
+  });
+  return flames;
+}
+
+// ════════════════════════════════════════════════════════
+//  CHALKBOARDS + IMAGE BOARDS
+// ════════════════════════════════════════════════════════
+function buildBoards(){
+  const frm=new THREE.MeshLambertMaterial({color:0x2a1400});
+  const boards=[];
+  const boardTex=[];
+
+  const bData=[
+    {p:[-3,1.85,-7.3],  ry:0,          label:'โครงสร้างเซลล์'},
+    {p:[ 0,1.85,-7.3],  ry:0,          label:'สารพันธุกรรม DNA'},
+    {p:[ 3,1.85,-7.3],  ry:0,          label:'การแบ่งเซลล์'},
+    {p:[-6.3,2.0,0],    ry:Math.PI/2,  label:'DNA Helix'},
+  ];
+
+  bData.forEach((bd,i)=>{
+    // Chalk bg texture
+    const cbTex=mkTex((ctx,w,h)=>chalkboard(ctx,w,h,bd.label),512,380);
+
+    // Image overlay board (transparent plane in front)
+    const imgTex=mkTex((ctx,w,h)=>imgBoard(ctx,w,h,i),512,380);
+    boardTex.push(imgTex);
+
+    // Chalk board
+    const cbM=new THREE.MeshLambertMaterial({map:cbTex});
+    const cb=new THREE.Mesh(new THREE.PlaneGeometry(2.3,1.7),cbM);
+    cb.position.set(...bd.p);cb.rotation.y=bd.ry;scene.add(cb);
+
+    // Image board in front
+    const ibM=new THREE.MeshLambertMaterial({map:imgTex,transparent:true,opacity:.9});
+    const ib=new THREE.Mesh(new THREE.PlaneGeometry(2.3,1.7),ibM);
+    const offset=.02;
+    ib.position.set(bd.p[0]+(bd.ry?offset:0),bd.p[1],bd.p[2]+(bd.ry?0:offset));
+    ib.rotation.y=bd.ry;
+    ib.name=`board_${i}`;ib.userData={idx:i,label:bd.label};
+    scene.add(ib);boards.push(ib);
+
+    // Frame
+    const frame=new THREE.Mesh(new THREE.BoxGeometry(2.45,1.85,.05),frm);
+    frame.position.set(bd.p[0],bd.p[1],bd.p[2]-(bd.ry?0:.02));frame.rotation.y=bd.ry;scene.add(frame);
+
+    // Chalk tray (back wall boards only)
+    if(bd.ry===0){
+      const tray=new THREE.Mesh(new THREE.BoxGeometry(2.3,.06,.12),new THREE.MeshLambertMaterial({color:0x1e0e00}));
+      tray.position.set(bd.p[0],.98,bd.p[2]+.02);scene.add(tray);
+      for(let c=0;c<4;c++){
+        const chalk=new THREE.Mesh(new THREE.CylinderGeometry(.012,.012,.17,6),new THREE.MeshLambertMaterial({color:0xe0d8c8}));
+        chalk.position.set(bd.p[0]-.35+c*.24+Math.random()*.04,1.01,bd.p[2]+.03);
+        chalk.rotation.z=(Math.random()-.5)*.3;scene.add(chalk);
+      }
+    }
+  });
+  return {boards,boardTex};
+}
+
+// ════════════════════════════════════════════════════════
+//  DECORATIONS
+// ════════════════════════════════════════════════════════
+function buildDecor(flames){
+  // Hanging lanterns
+  const lanM=new THREE.MeshLambertMaterial({color:0x2a1600,transparent:true,opacity:.92});
+  const glsM=new THREE.MeshLambertMaterial({color:0xffcc55,transparent:true,opacity:.38,emissive:0xffaa00,emissiveIntensity:.25});
+  [[-4,4.7,-2],[0,4.7,-3.5],[4,4.7,-2],[-4,4.7,2],[4,4.7,2]].forEach(([x,y,z])=>{
+    const chain=new THREE.Mesh(new THREE.CylinderGeometry(.01,.01,.5),lanM);chain.position.set(x,y,z);scene.add(chain);
+    const body=new THREE.Mesh(new THREE.CylinderGeometry(.16,.12,.32,6),lanM);body.position.set(x,y-.42,z);scene.add(body);
+    const gls=new THREE.Mesh(new THREE.CylinderGeometry(.13,.09,.24,6),glsM);gls.position.set(x,y-.42,z);scene.add(gls);
+    const pl=new THREE.PointLight(0xffaa33,.55,5.5);pl.position.set(x,y-.48,z);scene.add(pl);flames.push(pl);
+  });
+
+  // Scroll
+  const scM=new THREE.MeshLambertMaterial({map:mkTex(scrollTex,256,512)});
+  [[0,.89,-5.5],[1.4,.89,-2]].forEach(([x,y,z])=>{
+    const sc=new THREE.Mesh(new THREE.CylinderGeometry(.028,.028,.45,8),scM);
+    sc.rotation.z=Math.PI/2;sc.position.set(x,y,z);scene.add(sc);
+  });
+
+  // Skull
+  const skM=new THREE.MeshLambertMaterial({color:0xd4c8a0});
+  const sk=new THREE.Mesh(new THREE.SphereGeometry(.11,10,8),skM);sk.scale.y=.84;sk.position.set(-2.5,.95,2.2);scene.add(sk);
+  const jaw=new THREE.Mesh(new THREE.BoxGeometry(.19,.055,.12),skM);jaw.position.set(-2.5,.83,2.2);scene.add(jaw);
+
+  // Microscope
+  const mcM=new THREE.MeshLambertMaterial({color:0x282828});
+  const mcBase=new THREE.Mesh(new THREE.CylinderGeometry(.14,.18,.05,8),mcM);mcBase.position.set(2.5,.87,2.2);scene.add(mcBase);
+  const mcTube=new THREE.Mesh(new THREE.CylinderGeometry(.028,.028,.38,8),mcM);mcTube.position.set(2.5,1.06,2.2);scene.add(mcTube);
+  const mcHead=new THREE.Mesh(new THREE.CylinderGeometry(.055,.028,.07,8),mcM);mcHead.position.set(2.5,1.26,2.2);scene.add(mcHead);
+
+  // Hourglass
+  const hgM=new THREE.MeshLambertMaterial({color:0xd4a94a,transparent:true,opacity:.72});
+  scene.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(.055,.01,.18,8),hgM),{position:new THREE.Vector3(1.2,.96,-5.5)}));
+  scene.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(.01,.055,.18,8),hgM),{position:new THREE.Vector3(1.2,.78,-5.5)}));
+
+  // Magnifying glass ring
+  const mgM=new THREE.MeshLambertMaterial({color:0x9a7020});
+  const mg=new THREE.Mesh(new THREE.TorusGeometry(.13,.018,8,16),mgM);mg.position.set(-1,.9,-2.1);scene.add(mg);
+}
+
+// ════════════════════════════════════════════════════════
+//  LIGHTING
+// ════════════════════════════════════════════════════════
+function buildLighting(){
+  scene.add(new THREE.AmbientLight(0x3a2800,.38));
+  const main=new THREE.PointLight(0xffaa44,1.0,22);main.position.set(0,4.5,0);main.castShadow=true;scene.add(main);
+  const back=new THREE.PointLight(0xff8833,.5,12);back.position.set(0,2.5,-6);scene.add(back);
+  return main;
+}
+
+// ════════════════════════════════════════════════════════
+//  BUILD EVERYTHING
+// ════════════════════════════════════════════════════════
+buildRoom();
+const flames=buildFurniture();
+const {boards,boardTex}=buildBoards();
+buildDecor(flames);
+const mainLight=buildLighting();
+S.boards=boards; S.boardTex=boardTex;
+
+// ════════════════════════════════════════════════════════
+//  INPUT — strict separation: canvas vs UI
+// ════════════════════════════════════════════════════════
+window.addEventListener('keydown',e=>{
+  S.keys[e.code]=true;
+  if(e.code==='KeyR'){cam.position.set(0,1.65,3.5);S.yaw=0;S.pitch=0;}
+  if(e.code==='Escape'&&S.panelOpen)closePanel();
+});
+window.addEventListener('keyup',e=>S.keys[e.code]=false);
+
+// Prevent keyboard movement when typing in panel
+document.getElementById('notes').addEventListener('keydown',e=>e.stopPropagation());
+
+// ── MOUSE: only start drag when target IS the canvas ──
+cv.addEventListener('mousedown',e=>{
+  if(e.button!==0)return;
+  S.dragging=true; S.dragMoved=false;
+  S.mx=e.clientX; S.my=e.clientY;
+  cv.classList.add('dragging');
+  // Pointer lock for smooth rotation when panel is closed
+  if(!S.panelOpen) cv.requestPointerLock?.();
+  e.preventDefault();
+});
+
+window.addEventListener('mousemove',e=>{
+  if(!S.dragging)return;
+  if(S.panelOpen){S.dragging=false;return;} // cancel drag if panel opened
+  let dx,dy;
+  if(document.pointerLockElement===cv){dx=e.movementX;dy=e.movementY;}
+  else{dx=e.clientX-S.mx;dy=e.clientY-S.my;S.mx=e.clientX;S.my=e.clientY;}
+  if(Math.abs(dx)+Math.abs(dy)>2)S.dragMoved=true;
+  S.yaw  -=dx*.0028;
+  S.pitch-=dy*.0028;
+  S.pitch=Math.max(-.85,Math.min(.85,S.pitch));
+});
+
+window.addEventListener('mouseup',e=>{
+  const wasDrag=S.dragMoved;
+  S.dragging=false; S.dragMoved=false;
+  cv.classList.remove('dragging');
+  document.exitPointerLock?.();
+  // Click = short press with little movement on canvas
+  if(!wasDrag && e.target===cv) handleCanvasClick(e.clientX,e.clientY);
+});
+
+// ── TOUCH ──
+cv.addEventListener('touchstart',e=>{
+  const t=e.touches[0];
+  S.dragging=true;S.dragMoved=false;S.mx=t.clientX;S.my=t.clientY;
+  e.preventDefault();
+},{passive:false});
+window.addEventListener('touchmove',e=>{
+  if(!S.dragging||S.panelOpen)return;
+  const t=e.touches[0];
+  const dx=t.clientX-S.mx,dy=t.clientY-S.my;
+  if(Math.abs(dx)+Math.abs(dy)>2)S.dragMoved=true;
+  S.yaw-=dx*.003;S.pitch-=dy*.003;S.pitch=Math.max(-.85,Math.min(.85,S.pitch));
+  S.mx=t.clientX;S.my=t.clientY;
+},{passive:false});
+window.addEventListener('touchend',()=>{S.dragging=false;});
+
+// Panel & UI buttons STOP propagation so canvas never sees those events
+document.getElementById('side-panel').addEventListener('mousedown',e=>e.stopPropagation());
+document.getElementById('panel-toggle').addEventListener('mousedown',e=>e.stopPropagation());
+
+window.addEventListener('resize',()=>{
+  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+// ════════════════════════════════════════════════════════
+//  CANVAS CLICK — raycasting
+// ════════════════════════════════════════════════════════
+const _ray=new THREE.Raycaster();
+const _ndc=new THREE.Vector2();
+function handleCanvasClick(cx,cy){
+  _ndc.set((cx/innerWidth)*2-1,-(cy/innerHeight)*2+1);
+  _ray.setFromCamera(_ndc,cam);
+  const hits=_ray.intersectObjects(S.boards);
+  if(hits.length){
+    const bd=hits[0].object;
+    toast(`📌 ${bd.userData.label}`);
+  }
+}
+
+// ════════════════════════════════════════════════════════
+//  PANEL LOGIC
+// ════════════════════════════════════════════════════════
+function togglePanel(){S.panelOpen?closePanel():openPanel();}
+function openPanel(){
+  S.panelOpen=true;
+  document.getElementById('side-panel').classList.add('open');
+  document.getElementById('panel-toggle').textContent='✕ ปิด';
+  document.exitPointerLock?.();
+}
+function closePanel(){
+  S.panelOpen=false;
+  document.getElementById('side-panel').classList.remove('open');
+  document.getElementById('panel-toggle').textContent='✦ PANEL';
+}
+
+function toast(msg,dur=2600){
+  const el=document.getElementById('toast');
+  el.textContent=msg;el.classList.add('show');
+  clearTimeout(S.toastTimer);
+  S.toastTimer=setTimeout(()=>el.classList.remove('show'),dur);
+}
+
+// ════════════════════════════════════════════════════════
+//  IMAGE HANDLING
+// ════════════════════════════════════════════════════════
+function onDrop(e){
+  e.preventDefault();document.getElementById('dropzone').classList.remove('over');
+  onFiles(e.dataTransfer.files);
+}
+function onFiles(files){
+  Array.from(files).forEach(f=>{
+    if(!f.type.startsWith('image/'))return;
+    const fr=new FileReader();
+    fr.onload=ev=>{
+      S.images.push({url:ev.target.result,name:f.name,id:Date.now()+Math.random()});
+      renderThumbs();
+    };
+    fr.readAsDataURL(f);
+  });
+}
+function renderThumbs(){
+  const g=document.getElementById('thumbs');
+  g.innerHTML='';
+  S.images.forEach((img,i)=>{
+    const d=document.createElement('div');d.className='thumb'+(S.selImg===img?' sel':'');
+    d.innerHTML=`<img src="${img.url}"><span class="thumb-name">${img.name.slice(0,22)}</span><button class="thumb-del" title="ลบ">✕</button>`;
+    d.querySelector('img').onclick=()=>{S.selImg=img;renderThumbs();toast('เลือกรูปแล้ว — กดปุ่มวางบนกระดาน');};
+    d.querySelector('.thumb-del').onclick=e=>{e.stopPropagation();S.images.splice(i,1);if(S.selImg===img)S.selImg=null;renderThumbs();};
+    g.appendChild(d);
+  });
+}
+
+function place(idx){
+  if(!S.selImg){toast('⚠ เลือกรูปภาพจาก thumbnail ก่อน');return;}
+  const tex=S.boardTex[idx];
+  const imgEl=new Image();
+  imgEl.onload=()=>{
+    const c=tex.image;const ctx=c.getContext('2d');const w=c.width,h=c.height;
+    imgBoard(ctx,w,h,idx);
+    ctx.filter=`sepia(${S.sepia}) brightness(${S.bright})`;
+    const pad=28,maxW=w-pad*2,maxH=h-pad*2-40;
+    const sc=Math.min(maxW/imgEl.width,maxH/imgEl.height);
+    const iw=imgEl.width*sc,ih=imgEl.height*sc;
+    ctx.drawImage(imgEl,(w-iw)/2,pad+30,iw,ih);
+    ctx.filter='none';
+    ctx.fillStyle='rgba(40,20,0,.7)';ctx.font='italic 11px Georgia';ctx.textAlign='center';
+    ctx.fillText(S.selImg.name.slice(0,36),w/2,h-10);
+    tex.needsUpdate=true;
+    const labels=['โครงสร้างเซลล์','สารพันธุกรรม DNA','การแบ่งเซลล์','DNA Helix'];
+    toast(`✓ วางภาพบน "${labels[idx]}" สำเร็จ`);
+    // mark button done
+    [1,2,3,4].forEach(n=>{
+      const b=document.getElementById('pb'+n);
+      if(b){b.classList.remove('active','done');if(n===idx+1)b.classList.add('done');}
+    });
+  };
+  imgEl.src=S.selImg.url;
+}
+
+// ════════════════════════════════════════════════════════
+//  CAMERA MOVEMENT
+// ════════════════════════════════════════════════════════
+const _qY=new THREE.Quaternion(),_qP=new THREE.Quaternion();
+const _axY=new THREE.Vector3(0,1,0),_axP=new THREE.Vector3(1,0,0);
+const _fwd=new THREE.Vector3(),_rgt=new THREE.Vector3();
+const SPD=.055;
+
+function updateCam(){
+  const k=S.keys;
+  const fwd=(k['KeyW']||k['ArrowUp'])?1:(k['KeyS']||k['ArrowDown'])?-1:0;
+  const rgt=(k['KeyD']||k['ArrowRight'])?1:(k['KeyA']||k['ArrowLeft'])?-1:0;
+  if(fwd||rgt){
+    if(fwd){_fwd.set(Math.sin(S.yaw),0,-Math.cos(S.yaw));cam.position.addScaledVector(_fwd,fwd*SPD);}
+    if(rgt){_rgt.set(Math.cos(S.yaw),0,Math.sin(S.yaw));cam.position.addScaledVector(_rgt,rgt*SPD);}
+  }
+  // Clamp inside room
+  const hw=RW/2-.55,hd=RD/2-.55;
+  cam.position.x=Math.max(-hw,Math.min(hw,cam.position.x));
+  cam.position.z=Math.max(-hd,Math.min(hd,cam.position.z));
+  cam.position.y=1.65;
+  _qY.setFromAxisAngle(_axY,S.yaw);
+  _qP.setFromAxisAngle(_axP,S.pitch);
+  cam.quaternion.copy(_qY).multiply(_qP);
+}
+
+// Compass update
+function updateCompass(){
+  const n=document.getElementById('needle');
+  if(n)n.setAttribute('transform',`rotate(${-S.yaw*180/Math.PI},22,22)`);
+}
+
+// ════════════════════════════════════════════════════════
+//  ANIMATION LOOP
+// ════════════════════════════════════════════════════════
+let t=0;
+function animate(){
+  requestAnimationFrame(animate);
+  t+=.016;
+  // Flicker
+  flames.forEach((fl,i)=>{fl.intensity=.8+Math.sin(t*2.8+i*.9)*.18+Math.random()*.08;});
+  mainLight.intensity=.95+Math.sin(t*.4)*.05;
+  updateCam();
+  updateCompass();
+  renderer.render(scene,cam);
+}
+
+// ════════════════════════════════════════════════════════
+//  LOADER
+// ════════════════════════════════════════════════════════
+let prog=0;
+const fillEl=document.getElementById('fill');
+const iv=setInterval(()=>{
+  prog+=Math.random()*18+4;
+  if(prog>100)prog=100;
+  fillEl.style.width=prog+'%';
+  if(prog>=100){
+    clearInterval(iv);
+    setTimeout(()=>{
+      const ld=document.getElementById('loader');
+      ld.style.opacity='0';
+      setTimeout(()=>ld.remove(),800);
+      animate();
+    },350);
+  }
+},75);
+</script>
+</body>
+</html>
